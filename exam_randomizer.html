@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Рандомайзер очереди на экзамен</title>
+<style>
+:root { color-scheme: light; --ink:#182230; --muted:#637083; --line:#d9e0e8; --blue:#2457c5; --blue-soft:#eef4ff; --green:#147a52; }
+* { box-sizing:border-box; }
+body { margin:0; padding:30px 16px; background:#f4f6fa; color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:940px; margin:0 auto; }
+h1 { margin:0 0 8px; font-size:clamp(1.6rem,4vw,2.15rem); line-height:1.2; }
+.intro { margin:0 0 14px; color:var(--muted); }
+.session-tools { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 0 20px; }
+.session-status { color:var(--muted); font-size:.88rem; }
+.panel { margin:16px 0; padding:20px; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 3px 14px #172b4d0a; }
+.panel h2 { margin:0 0 12px; font-size:1.15rem; }
+label.caption { display:block; margin-bottom:7px; font-weight:650; }
+textarea { display:block; width:100%; min-height:150px; resize:vertical; padding:12px; border:1px solid #bac5d3; border-radius:9px; font:inherit; }
+.hint { margin:7px 0 0; color:var(--muted); font-size:.9rem; }
+.actions,.tools { display:flex; flex-wrap:wrap; gap:9px; margin-top:13px; }
+button { border:0; border-radius:9px; padding:10px 15px; background:var(--blue); color:white; font:inherit; font-weight:650; cursor:pointer; }
+button.secondary { background:#edf1f6; color:var(--ink); }
+button.link { padding:5px 8px; background:transparent; color:var(--blue); font:inherit; text-decoration:underline; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+#error { display:none; margin-top:12px; color:#a32929; font-weight:600; }
+#selectionPanel,#result { display:none; }
+.queue-board { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.queue-column { display:flex; flex-direction:column; min-width:0; min-height:360px; padding:10px; background:#f8faff; border:1px solid var(--line); border-radius:10px; transition:background .15s,border-color .15s; }
+.queue-column h3 { margin:0; font-size:1rem; }
+.queue-heading { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 8px; }
+.queue-count { color:var(--muted); font-size:.88rem; }
+.queue-cards { display:flex; flex:1; flex-direction:column; gap:7px; min-height:300px; overflow-y:auto; padding:4px; border:1px dashed transparent; border-radius:8px; }
+.queue-column.drag-over { background:var(--blue-soft); border-color:#7ca1e8; }
+.person-card { padding:9px 10px; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 1px 3px #172b4d12; cursor:grab; overflow-wrap:anywhere; user-select:none; }
+.person-card:active { cursor:grabbing; }
+.person-card.dragging { opacity:.4; }
+.result-group li { padding:7px 8px; margin:3px 0; border-radius:7px; background:#f7f9fc; }
+.result-group li.moving { transition:transform 450ms cubic-bezier(.2,.7,.2,1); }
+.result-group li[draggable="true"] { cursor:grab; }
+.result-group li[draggable="true"]:active { cursor:grabbing; }
+.result-group li.manual-dragging { opacity:.35; }
+.result-group li.drop-before { box-shadow:inset 0 3px #2457c5; }
+.result-group li.drop-after { box-shadow:inset 0 -3px #2457c5; }
+.drag-hint { margin:0 0 10px; color:var(--muted); font-size:.9rem; }
+@media (max-width:900px) { .queue-board,.result-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:560px) { .queue-board,.result-grid { grid-template-columns:1fr; } .queue-column { min-height:220px; } .queue-cards { min-height:160px; } }
+.counts { margin:0 0 10px; color:var(--muted); }
+#error { display:none; }
+.result-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.result-group { min-width:0; padding:12px; border:1px solid var(--line); border-radius:10px; transition:background .15s,border-color .15s; }
+.result-group.drop-active { background:var(--blue-soft); border-color:#7ca1e8; }
+.result-group h3 { margin:0 0 8px; font-size:1rem; }
+.result-group ol { margin:0; padding-left:2rem; }
+.result-group li { padding:3px 0 3px 3px; overflow-wrap:anywhere; }
+.empty { color:var(--muted); font-style:italic; }
+.file-input { display:none; }
+@media (max-width:440px) { body { padding:18px 10px; } .panel { padding:15px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Рандомайзер очереди на экзамен</h1>
+  <p class="intro">Распределите участников по четырём блокам. Порядок внутри каждого блока будет случайным.</p>
+  <div class="session-tools">
+    <button type="button" class="secondary" id="downloadSessionButton">Скачать сессию</button>
+    <button type="button" class="secondary" id="loadSessionButton">Загрузить сессию</button>
+    <input class="file-input" id="sessionFileInput" type="file" accept=".json,application/json">
+    <span class="session-status" id="sessionStatus">Сессия автоматически сохраняется в этом браузере.</span>
+  </div>
+
+  <section class="panel">
+    <h2>1. Список группы</h2>
+    <label class="caption" for="namesInput">Введите ФИО — по одному человеку на строку</label>
+    <textarea id="namesInput" placeholder="Иванов Иван&#10;Петрова Анна&#10;Сидоров Алексей"></textarea>
+    <p class="hint">Можно вставить список сюда или выбрать файл list.txt. Пустые строки и строки, начинающиеся с #, пропускаются.</p>
+    <div class="actions">
+      <button id="loadButton">Загрузить список</button>
+      <button type="button" class="secondary" id="fileButton">Загрузить файл</button>
+      <input class="file-input" id="fileInput" type="file" accept=".txt,text/plain">
+    </div>
+    <div id="error" role="alert"></div>
+  </section>
+
+  <section class="panel" id="selectionPanel">
+    <h2>2. Назначьте очереди</h2>
+    <p class="counts" id="peopleCount"></p>
+    <div class="tools">
+      <button type="button" class="link" data-assign="Первые">Всех в первые</button>
+      <button type="button" class="link" data-assign="Вторые">Всех во вторые</button>
+      <button type="button" class="link" data-assign="Общая очередь">Всех в общую очередь</button>
+      <button type="button" class="link" data-assign="В конце">Всех в конце</button>
+    </div>
+    <p class="drag-hint">Перетаскивайте карточки участников между колонками.</p>
+    <div id="queueBoard" class="queue-board"></div>
+    <div class="actions"><button id="drawButton">Сформировать очередь</button></div>
+  </section>
+
+  <section class="panel" id="result">
+    <h2>Результат</h2>
+    <p class="hint" id="resultSummary"></p>
+    <p class="drag-hint">В готовом результате ФИО можно перетаскивать внутри блока и между блоками.</p>
+    <div class="result-grid" id="resultGroups"></div>
+    <div class="actions">
+      <button id="copyButton">Скопировать очереди</button>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const QUEUES = ['Первые', 'Вторые', 'Общая очередь', 'В конце'];
+  const namesInput = document.getElementById('namesInput');
+  const selectionPanel = document.getElementById('selectionPanel');
+  const queueBoard = document.getElementById('queueBoard');
+  const error = document.getElementById('error');
+  const result = document.getElementById('result');
+  const fileInput = document.getElementById('fileInput');
+  let people = [];
+  let lastText = '';
+  let draggedResultId = null;
+  const SESSION_KEY = 'exam-randomizer-session-v1';
+
+  function shuffle(items) {
+    const shuffled = [...items];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+  }
+
+  function parseNames(text) {
+    return text.split(/\r?\n/)
+      .map(name => name.trim())
+      .filter(name => name && !name.startsWith('#'));
+  }
+
+  function loadNames() {
+    error.style.display = 'none';
+    const names = parseNames(namesInput.value);
+    if (!names.length) {
+      error.textContent = 'Добавьте хотя бы одно ФИО или выберите файл list.txt.';
+      error.style.display = 'block';
+      selectionPanel.style.display = 'none';
+      result.style.display = 'none';
+      return;
+    }
+
+    people = names.map((name, id) => ({ id, name, queue: 'Общая очередь' }));
+    renderBoard();
+    selectionPanel.style.display = 'block';
+    result.style.display = 'none';
+    updateCounts();
+    saveSession();
+  }
+
+  function renderBoard() {
+    queueBoard.replaceChildren();
+    for (const queue of QUEUES) {
+      const column = document.createElement('section');
+      column.className = 'queue-column';
+      column.dataset.queue = queue;
+      column.addEventListener('dragover', event => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        column.classList.add('drag-over');
+      });
+      column.addEventListener('dragleave', event => {
+        if (!column.contains(event.relatedTarget)) column.classList.remove('drag-over');
+      });
+      column.addEventListener('drop', event => {
+        event.preventDefault();
+        column.classList.remove('drag-over');
+        const id = Number(event.dataTransfer.getData('text/plain'));
+        const person = people.find(item => item.id === id);
+        if (!person) return;
+        person.queue = queue;
+        renderBoard();
+        updateCounts();
+        saveSession();
+      });
+
+      const heading = document.createElement('div');
+      heading.className = 'queue-heading';
+      const title = document.createElement('h3');
+      title.textContent = queue;
+      const count = document.createElement('span');
+      count.className = 'queue-count';
+      count.dataset.countFor = queue;
+      heading.append(title, count);
+
+      const cards = document.createElement('div');
+      cards.className = 'queue-cards';
+      cards.dataset.queue = queue;
+      for (const person of people.filter(item => item.queue === queue)) {
+        const card = document.createElement('div');
+        card.className = 'person-card';
+        card.textContent = person.name;
+        card.draggable = true;
+        card.dataset.personId = String(person.id);
+        card.addEventListener('dragstart', event => {
+          event.dataTransfer.setData('text/plain', String(person.id));
+          event.dataTransfer.effectAllowed = 'move';
+          card.classList.add('dragging');
+        });
+        card.addEventListener('dragend', () => card.classList.remove('dragging'));
+        cards.append(card);
+      }
+
+      column.append(heading, cards);
+      queueBoard.append(column);
+    }
+  }
+
+  function updateCounts() {
+    const counts = Object.fromEntries(QUEUES.map(queue => [queue, 0]));
+    for (const person of people) counts[person.queue]++;
+    document.getElementById('peopleCount').textContent = `Всего участников: ${people.length}`;
+    queueBoard.querySelectorAll('[data-count-for]').forEach(label => {
+      const queue = label.dataset.countFor;
+      label.textContent = `${counts[queue]} чел.`;
+    });
+  }
+
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function moveListItems(list, ids) {
+    const nodes = new Map([...list.children].map(item => [Number(item.dataset.personId), item]));
+    const first = new Map([...list.children].map(item => [Number(item.dataset.personId), item.getBoundingClientRect()]));
+    ids.forEach(id => list.append(nodes.get(id)));
+    const last = new Map([...list.children].map(item => [Number(item.dataset.personId), item.getBoundingClientRect()]));
+    for (const id of ids) {
+      const item = nodes.get(id);
+      const from = first.get(id);
+      const to = last.get(id);
+      item.style.transition = 'none';
+      item.style.transform = `translateY(${from.top - to.top}px)`;
+      item.classList.add('moving');
+    }
+    list.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      for (const item of list.children) {
+        item.style.transition = 'transform 450ms cubic-bezier(.2,.7,.2,1)';
+        item.style.transform = 'translateY(0)';
+      }
+    });
+    await wait(510);
+    for (const item of list.children) {
+      item.style.transition = '';
+      item.style.transform = '';
+      item.classList.remove('moving');
+    }
+  }
+
+  async function animateShuffle(list, initialIds, finalIds) {
+    let order = [...initialIds];
+    for (let turn = 0; turn < 3; turn++) {
+      order = shuffle(order);
+      await moveListItems(list, order);
+    }
+    await moveListItems(list, finalIds);
+  }
+
+  function refreshFinalQueues() {
+    const sections = [...document.querySelectorAll('#resultGroups .result-group')];
+    const counts = Object.fromEntries(QUEUES.map(queue => [queue, 0]));
+    const lines = [];
+    let sequence = 1;
+
+    for (const section of sections) {
+      const queue = section.querySelector('h3').textContent;
+      const list = section.querySelector('ol');
+      lines.push(queue);
+      if (list && list.children.length) {
+        section.querySelector('.empty')?.remove();
+        list.start = sequence;
+        counts[queue] = list.children.length;
+        for (const item of list.children) {
+          lines.push(`${sequence}. ${item.textContent}`);
+          sequence++;
+        }
+      } else {
+        if (list) list.remove();
+        if (!section.querySelector('.empty')) {
+          const empty = document.createElement('p');
+          empty.className = 'empty';
+          empty.textContent = 'Участников нет';
+          section.append(empty);
+        }
+        lines.push('Участников нет');
+      }
+      lines.push('');
+    }
+
+    const countText = QUEUES.map(queue => `${queue}: ${counts[queue]}`).join(' · ');
+    document.getElementById('resultSummary').textContent = `Участников: ${sequence - 1}. ${countText}.`;
+    lastText = lines.join('\n').trim();
+  }
+
+  function moveResultItem(personId, targetSection, targetItem = null, after = true) {
+    const container = document.getElementById('resultGroups');
+    const draggedItem = container.querySelector(`li[data-person-id="${personId}"]`);
+    if (!draggedItem || draggedItem === targetItem) return;
+
+    const sourceList = draggedItem.parentElement;
+    const destinationSection = targetItem ? targetItem.closest('.result-group') : targetSection;
+    if (!destinationSection) return;
+
+    let destinationList = destinationSection.querySelector('ol');
+    if (!destinationList) {
+      destinationList = document.createElement('ol');
+      destinationSection.querySelector('.empty')?.remove();
+      destinationSection.append(destinationList);
+    }
+
+    if (targetItem) {
+      destinationList.insertBefore(draggedItem, after ? targetItem.nextSibling : targetItem);
+    } else {
+      destinationList.append(draggedItem);
+    }
+
+    if (sourceList !== destinationList && sourceList.children.length === 0) sourceList.remove();
+    refreshFinalQueues();
+    saveSession();
+  }
+
+  function addResultDropHandlers(section) {
+    section.addEventListener('dragover', event => {
+      if (draggedResultId !== null) {
+        event.preventDefault();
+        if (!event.target.closest('li[data-person-id]')) section.classList.add('drop-active');
+      }
+    });
+    section.addEventListener('dragleave', event => {
+      if (!section.contains(event.relatedTarget)) section.classList.remove('drop-active');
+    });
+    section.addEventListener('drop', event => {
+      section.classList.remove('drop-active');
+      if (event.target.closest('li[data-person-id]') || draggedResultId === null) return;
+      event.preventDefault();
+      moveResultItem(draggedResultId, section);
+    });
+  }
+
+  function createResultItem(person, draggable) {
+    const item = document.createElement('li');
+    item.dataset.personId = String(person.id);
+    item.textContent = person.name;
+    item.draggable = draggable;
+    item.addEventListener('dragstart', event => {
+      if (!item.draggable) { event.preventDefault(); return; }
+      draggedResultId = item.dataset.personId;
+      event.dataTransfer.setData('text/plain', draggedResultId);
+      event.dataTransfer.effectAllowed = 'move';
+      item.classList.add('manual-dragging');
+    });
+    item.addEventListener('dragend', () => {
+      item.classList.remove('manual-dragging');
+      draggedResultId = null;
+      document.querySelectorAll('.drop-before,.drop-after').forEach(node => node.classList.remove('drop-before', 'drop-after'));
+      document.querySelectorAll('.result-group.drop-active').forEach(node => node.classList.remove('drop-active'));
+    });
+    item.addEventListener('dragover', event => {
+      const draggedItem = document.querySelector(`#resultGroups li[data-person-id="${draggedResultId}"]`);
+      if (!draggedItem || draggedItem === item) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const after = event.clientY > item.getBoundingClientRect().top + item.offsetHeight / 2;
+      item.classList.toggle('drop-after', after);
+      item.classList.toggle('drop-before', !after);
+    });
+    item.addEventListener('dragleave', () => item.classList.remove('drop-before', 'drop-after'));
+    item.addEventListener('drop', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const draggedId = event.dataTransfer.getData('text/plain');
+      if (!draggedId) return;
+      const after = event.clientY > item.getBoundingClientRect().top + item.offsetHeight / 2;
+      moveResultItem(draggedId, null, item, after);
+      document.querySelectorAll('.drop-before,.drop-after').forEach(node => node.classList.remove('drop-before', 'drop-after'));
+    });
+    return item;
+  }
+
+  function renderResultGroups(groups, animate = false) {
+    const container = document.getElementById('resultGroups');
+    container.replaceChildren();
+    const animations = [];
+    let sequence = 1;
+
+    for (const queue of QUEUES) {
+      const finalMembers = groups[queue] || [];
+      const initialMembers = animate ? people.filter(person => person.queue === queue) : finalMembers;
+      const section = document.createElement('section');
+      section.className = 'result-group';
+      section.dataset.queue = queue;
+      addResultDropHandlers(section);
+      const heading = document.createElement('h3');
+      heading.textContent = queue;
+      section.append(heading);
+
+      if (initialMembers.length) {
+        const list = document.createElement('ol');
+        list.start = sequence;
+        for (const person of initialMembers) list.append(createResultItem(person, !animate));
+        section.append(list);
+        if (animate) {
+          animations.push(() => animateShuffle(list, initialMembers.map(person => person.id), finalMembers.map(person => person.id)));
+        }
+      } else {
+        const empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = 'Участников нет';
+        section.append(empty);
+      }
+
+      container.append(section);
+      sequence += finalMembers.length;
+    }
+    return animations;
+  }
+
+  async function formQueues() {
+    if (!people.length) return;
+    const button = document.getElementById('drawButton');
+    if (button.disabled) return;
+    button.disabled = true;
+    const groups = Object.fromEntries(QUEUES.map(queue => [queue, shuffle(people.filter(person => person.queue === queue))]));
+    const animations = renderResultGroups(groups, true);
+
+    refreshFinalQueues();
+    result.style.display = 'block';
+    result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try {
+      await wait(650);
+      await Promise.all(animations.map(startAnimation => startAnimation()));
+      document.querySelectorAll('#resultGroups li[data-person-id]').forEach(item => { item.draggable = true; });
+      refreshFinalQueues();
+      saveSession();
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function currentSession() {
+    const resultVisible = result.style.display !== 'none' && document.querySelector('#resultGroups .result-group');
+    const resultOrder = resultVisible
+      ? Object.fromEntries(QUEUES.map(queue => {
+          const section = [...document.querySelectorAll('#resultGroups .result-group')].find(item => item.dataset.queue === queue);
+          return [queue, section ? [...section.querySelectorAll('ol li')].map(item => Number(item.dataset.personId)) : []];
+        }))
+      : null;
+    return {
+      version: 1,
+      namesText: namesInput.value,
+      people: people.map(person => ({ id: person.id, name: person.name, queue: person.queue })),
+      resultOrder,
+    };
+  }
+
+  function saveSession() {
+    const status = document.getElementById('sessionStatus');
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(currentSession()));
+      status.textContent = 'Автосохранение включено в этом браузере.';
+      return true;
+    } catch {
+      status.textContent = 'Автосохранение недоступно; скачайте файл сессии.';
+      return false;
+    }
+  }
+
+  function restoreSession(data) {
+    if (!data || !Array.isArray(data.people)) throw new Error('В файле нет списка участников.');
+    const ids = new Set();
+    people = data.people.map((person, index) => {
+      const id = Number.isInteger(person.id) ? person.id : index;
+      const name = String(person.name || '').trim();
+      if (!name || ids.has(id)) throw new Error('Сессия содержит пустое ФИО или повторяющийся идентификатор.');
+      ids.add(id);
+      return { id, name, queue: QUEUES.includes(person.queue) ? person.queue : 'Общая очередь' };
+    });
+    namesInput.value = typeof data.namesText === 'string' ? data.namesText : people.map(person => person.name).join('\n');
+    renderBoard();
+    selectionPanel.style.display = people.length ? 'block' : 'none';
+    updateCounts();
+
+    if (data.resultOrder && typeof data.resultOrder === 'object') {
+      const groups = Object.fromEntries(QUEUES.map(queue => [queue, []]));
+      const restoredIds = new Set();
+      for (const queue of QUEUES) {
+        const order = Array.isArray(data.resultOrder[queue]) ? data.resultOrder[queue] : [];
+        for (const id of order) {
+          const person = people.find(item => item.id === id);
+          if (person && !restoredIds.has(id)) {
+            groups[queue].push(person);
+            restoredIds.add(id);
+          }
+        }
+      }
+      for (const person of people) {
+        if (!restoredIds.has(person.id)) groups[person.queue].push(person);
+      }
+      renderResultGroups(groups, false);
+      document.querySelectorAll('#resultGroups li[data-person-id]').forEach(item => { item.draggable = true; });
+      result.style.display = 'block';
+      refreshFinalQueues();
+    } else {
+      result.style.display = 'none';
+      document.getElementById('resultGroups').replaceChildren();
+      lastText = '';
+    }
+  }
+
+  function downloadSession() {
+    const blob = new Blob([JSON.stringify(currentSession(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'exam-session.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    document.getElementById('sessionStatus').textContent = 'Файл сессии скачан.';
+  }
+
+  function restoreSavedSession() {
+    try {
+      const saved = localStorage.getItem(SESSION_KEY);
+      if (!saved) return;
+      restoreSession(JSON.parse(saved));
+      document.getElementById('sessionStatus').textContent = 'Последняя сессия восстановлена из этого браузера.';
+    } catch {
+      document.getElementById('sessionStatus').textContent = 'Не удалось прочитать автосохранённую сессию.';
+    }
+  }
+
+  document.getElementById('loadButton').addEventListener('click', loadNames);
+  document.getElementById('drawButton').addEventListener('click', formQueues);
+  document.querySelectorAll('[data-assign]').forEach(button => {
+    button.addEventListener('click', () => {
+      const queue = button.dataset.assign;
+      for (const person of people) person.queue = queue;
+      renderBoard();
+      updateCounts();
+      saveSession();
+    });
+  });
+  document.getElementById('fileButton').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    try {
+      namesInput.value = await file.text();
+      loadNames();
+    } catch {
+      error.textContent = 'Не удалось прочитать выбранный файл.';
+      error.style.display = 'block';
+    }
+  });
+  document.getElementById('downloadSessionButton').addEventListener('click', downloadSession);
+  const sessionFileInput = document.getElementById('sessionFileInput');
+  document.getElementById('loadSessionButton').addEventListener('click', () => sessionFileInput.click());
+  sessionFileInput.addEventListener('change', async () => {
+    const file = sessionFileInput.files && sessionFileInput.files[0];
+    if (!file) return;
+    try {
+      restoreSession(JSON.parse(await file.text()));
+      saveSession();
+      document.getElementById('sessionStatus').textContent = 'Сессия загружена.';
+    } catch (error) {
+      document.getElementById('sessionStatus').textContent = error instanceof SyntaxError ? 'Не удалось прочитать JSON-файл сессии.' : error.message;
+    }
+    sessionFileInput.value = '';
+  });
+  document.getElementById('copyButton').addEventListener('click', async event => {
+    try {
+      await navigator.clipboard.writeText(lastText);
+    } catch {
+      const field = document.createElement('textarea');
+      field.value = lastText;
+      document.body.append(field);
+      field.select();
+      document.execCommand('copy');
+      field.remove();
+    }
+    event.currentTarget.textContent = 'Скопировано';
+    setTimeout(() => event.currentTarget.textContent = 'Скопировать очереди', 1500);
+  });
+  restoreSavedSession();
+})();
+</script>
+</body>
+</html>
